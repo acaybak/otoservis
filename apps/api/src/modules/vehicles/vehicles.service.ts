@@ -164,27 +164,13 @@ export class VehiclesService {
       });
     });
 
-    await this.auditService.log({
+    await this.recordChange({
       tenantId,
       userId,
       action: 'VEHICLE_CREATED',
-      entity: 'Vehicle',
       entityId: vehicle!.id,
+      operationType: 'CREATE',
       newValue: vehicle,
-    });
-
-    // Create sync operation for desktop sync
-    await this.prisma.syncOperation.create({
-      data: {
-        tenantId,
-        deviceId: 'web',
-        operationId: randomUUID(),
-        entityId: vehicle!.id,
-        entityType: 'VEHICLE',
-        operationType: 'CREATE',
-        payload: vehicle as any,
-        status: 'SYNCED',
-      },
     });
 
     this.logger.log(`Vehicle created: ${vehicle!.id} plate: ${plateNormalized}`);
@@ -217,28 +203,14 @@ export class VehiclesService {
       include: { vehicleOwners: { include: { customer: true } } },
     });
 
-    await this.auditService.log({
+    await this.recordChange({
       tenantId,
       userId,
       action: 'VEHICLE_UPDATED',
-      entity: 'Vehicle',
       entityId: id,
+      operationType: 'UPDATE',
       oldValue: existing,
       newValue: updated,
-    });
-
-    // Create sync operation for desktop sync
-    await this.prisma.syncOperation.create({
-      data: {
-        tenantId,
-        deviceId: 'web',
-        operationId: randomUUID(),
-        entityId: id,
-        entityType: 'VEHICLE',
-        operationType: 'UPDATE',
-        payload: updated as any,
-        status: 'SYNCED',
-      },
     });
 
     return updated;
@@ -281,29 +253,69 @@ export class VehiclesService {
 
     await this.prisma.vehicle.delete({ where: { id } });
 
-    await this.auditService.log({
+    await this.recordChange({
       tenantId,
       userId,
       action: 'VEHICLE_DELETED',
-      entity: 'Vehicle',
       entityId: id,
+      operationType: 'DELETE',
       oldValue: existing,
     });
 
-    // Create sync operation for desktop sync
-    await this.prisma.syncOperation.create({
-      data: {
-        tenantId,
-        deviceId: 'web',
-        operationId: randomUUID(),
-        entityId: id,
-        entityType: 'VEHICLE',
-        operationType: 'DELETE',
-        payload: {},
-        status: 'SYNCED',
-      },
-    });
-
     return { message: 'Araç başarıyla silindi.' };
+  }
+
+  /**
+   * Kayıt sonrasında tutulan yardımcı kayıtlar: audit log + masaüstü sync kaydı.
+   *
+   * `deviceId` bilinçli olarak boş: 'web' sabiti devices tablosunda bir satıra
+   * karşılık gelmediği için foreign key ihlali (P2003) üretiyor, araç kaydı
+   * tamamlanmış olsa bile istek 500'e düşüyordu. Sync kaydı ayrıca zorunlu
+   * değildir; desktop taraf delta çekiminde entity tablolarını kullanır.
+   * Bu yüzden buradaki bir hata asıl işlemi başarısız göstermez.
+   */
+  private async recordChange(params: {
+    tenantId: string;
+    userId?: string;
+    action: string;
+    entityId: string;
+    operationType: 'CREATE' | 'UPDATE' | 'DELETE';
+    oldValue?: unknown;
+    newValue?: unknown;
+  }) {
+    try {
+      await this.auditService.log({
+        tenantId: params.tenantId,
+        userId: params.userId,
+        action: params.action,
+        entity: 'Vehicle',
+        entityId: params.entityId,
+        oldValue: params.oldValue,
+        newValue: params.newValue,
+      });
+    } catch (err) {
+      this.logger.warn(
+        `Audit log failed (${params.action}/${params.entityId}): ${(err as Error).message}`,
+      );
+    }
+
+    try {
+      await this.prisma.syncOperation.create({
+        data: {
+          tenantId: params.tenantId,
+          deviceId: null,
+          operationId: randomUUID(),
+          entityId: params.entityId,
+          entityType: 'VEHICLE',
+          operationType: params.operationType,
+          payload: (params.newValue ?? {}) as any,
+          status: 'SYNCED',
+        },
+      });
+    } catch (err) {
+      this.logger.warn(
+        `Sync operation record failed (${params.operationType}/${params.entityId}): ${(err as Error).message}`,
+      );
+    }
   }
 }

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, createContext, useContext } from 'react';
 import { BrowserRouter, Routes, Route, Link, useNavigate, useLocation, useSearchParams, useParams } from 'react-router-dom';
-import { authApi, setToken, getToken, customerApi, vehicleApi, serviceOrderApi, accountingApi, reportingApi, adminApi, licenseApi, tenantApi, PORTAL_URL, warmupApi, appointmentApi, inventoryApi, maintenanceApi, serviceOrderPartsApi, quoteApi, invoiceApi } from './services/api';
+import { authApi, setToken, getToken, customerApi, vehicleApi, serviceOrderApi, accountingApi, reportingApi, adminApi, licenseApi, tenantApi, PORTAL_URL, warmupApi, appointmentApi, inventoryApi, maintenanceApi, serviceOrderPartsApi, quoteApi, invoiceApi, smsApi } from './services/api';
 
 // Yönetim paneli (Lisans Yönetimi dahil) yalnızca bu e-postalara açıktır.
 // Sunucu tarafındaki ADMIN_EMAILS listesiyle (render.yaml) aynı tutulmalıdır.
@@ -314,6 +314,7 @@ function Layout({ user, onLogout, onAdmin, children }: { user: User; onLogout: (
     { title: 'Müşteriler & Araçlar', items: [
       { path: '/customers', icon: '👥', label: 'Müşteriler' },
       { path: '/vehicles', icon: '🚘', label: 'Araçlar' },
+      { path: '/maintenance-sms', icon: '📲', label: 'Bakım SMS' },
     ]},
     { title: 'Finans', items: [
       { path: '/estimates', icon: '📝', label: 'Teklifler' },
@@ -343,9 +344,9 @@ function Layout({ user, onLogout, onAdmin, children }: { user: User; onLogout: (
       {(!isMobile || menuOpen) && (
         <>
           {isMobile && <div onClick={() => setMenuOpen(false)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', zIndex: 125 }} />}
-          <aside style={{ ...S.sidebar, left: 0, zIndex: 130, boxShadow: isMobile ? '0 0 40px rgba(0,0,0,0.35)' : 'none' }}>
+          <aside style={{ ...S.sidebar, left: 0, zIndex: 130, boxShadow: isMobile ? '0 0 40px rgba(0,0,0,0.35)' : 'none', display: 'flex', flexDirection: 'column', overflowY: 'hidden' }}>
             <div style={S.sidebarLogo}>OtoServis</div>
-            <nav>
+            <nav style={{ flex: 1, overflowY: 'auto' }}>
               {navSections.map(section => (
                 <div key={section.title} style={{ marginBottom: 8 }}>
                   <div style={{ padding: '8px 20px 4px', fontSize: 10, fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.05em' }}>{section.title}</div>
@@ -358,7 +359,7 @@ function Layout({ user, onLogout, onAdmin, children }: { user: User; onLogout: (
                 </div>
               ))}
             </nav>
-            <div style={{ padding: '20px', marginTop: 'auto', borderTop: '1px solid #1e293b', position: 'absolute', bottom: 0, width: 240 }}>
+            <div style={{ padding: '20px', borderTop: '1px solid #1e293b', flexShrink: 0 }}>
               <div style={{ fontSize: 13, color: '#94a3b8', marginBottom: 4 }}>{user.firstName} {user.lastName}</div>
               <div style={{ fontSize: 12, color: '#64748b', marginBottom: 12 }}>{user.email}</div>
               {onAdmin && (
@@ -625,6 +626,7 @@ function CustomersPage({ tenantId }: { tenantId: string }) {
 // ============ VEHICLES PAGE ============
 function VehiclesPage({ tenantId }: { tenantId: string }) {
   const navigate = useNavigate();
+  const { addToast } = useToast();
   const [vehicles, setVehicles] = useState<any[]>([]);
   const [customers, setCustomers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -647,10 +649,26 @@ function VehiclesPage({ tenantId }: { tenantId: string }) {
   useEffect(() => { load(); }, [load]);
 
   const handleCreate = async () => {
-    await vehicleApi.create(tenantId, { ...form, plate: form.plate.replace(/\s+/g, '').toUpperCase(), year: form.year ? Number(form.year) : null });
-    setShowForm(false);
-    setForm({ plate: '', brand: '', model: '', year: '', color: '', customerId: '' });
-    load();
+    if (!form.plate.trim()) {
+      addToast('Plaka zorunludur', 'error');
+      return;
+    }
+    // Boş alanlar gönderilmez: API şeması optional alanlarda '' ve null değerini reddediyor
+    const payload: Record<string, unknown> = { plate: form.plate.replace(/\s+/g, '').toUpperCase() };
+    if (form.brand) payload.brand = form.brand;
+    if (form.model) payload.model = form.model;
+    if (form.year) payload.year = Number(form.year);
+    if (form.color) payload.color = form.color;
+    if (form.customerId) payload.customerId = form.customerId;
+    try {
+      await vehicleApi.create(tenantId, payload);
+      setShowForm(false);
+      setForm({ plate: '', brand: '', model: '', year: '', color: '', customerId: '' });
+      addToast('Araç kaydedildi', 'success');
+      load();
+    } catch (e: any) {
+      addToast(e.message || 'Araç kaydedilemedi', 'error');
+    }
   };
 
   const filtered = vehicles.filter(v =>
@@ -659,6 +677,8 @@ function VehiclesPage({ tenantId }: { tenantId: string }) {
   );
 
   const getCustomerName = (id: string) => customers.find(c => c.id === id)?.fullName || '-';
+  // API araç listesinde sahip `vehicleOwners` altında döner; düz `customerId` alanı yok
+  const getVehicleCustomerId = (v: any) => v.vehicleOwners?.[0]?.customerId || v.customerId || '';
 
   return (
     <div>
@@ -680,7 +700,7 @@ function VehiclesPage({ tenantId }: { tenantId: string }) {
                   <td style={S.td}>{v.brand} {v.model}</td>
                   <td style={S.td}>{v.year || '-'}</td>
                   <td style={S.td}>{v.color || '-'}</td>
-                  <td style={S.td}>{getCustomerName(v.customerId)}</td>
+                  <td style={S.td}>{getCustomerName(getVehicleCustomerId(v))}</td>
                   <td style={S.td}>
                     <div style={{ display: 'flex', gap: 6 }}>
                       <button 
@@ -1055,10 +1075,14 @@ function NewServiceOrderPage({ tenantId }: { tenantId: string }) {
         setIsNewVehicle(false);
         setVehicleForm({ plate: v.plate || '', brand: v.brand || '', model: v.model || '', year: v.year || '', km: v.km || '', color: v.color || '', vin: v.vin || '', fuelType: v.fuelType || '', transmission: v.transmission || '' });
         // Load customer
-        const custRes = await customerApi.get(tenantId, v.customerId);
-        setFoundCustomer(custRes);
-        setIsNewCustomer(false);
-        setCustomerForm({ firstName: custRes.firstName || '', lastName: custRes.lastName || '', phone: custRes.phone || '', email: custRes.email || '', address: custRes.address || '', notes: custRes.notes || '' });
+        // Araç listesinden düz `customerId` dönmez; sahip `vehicleOwners` altında gelir
+        const ownerId = v.vehicleOwners?.[0]?.customerId || v.customerId;
+        if (ownerId) {
+          const custRes = await customerApi.get(tenantId, ownerId);
+          setFoundCustomer(custRes);
+          setIsNewCustomer(false);
+          setCustomerForm({ firstName: custRes.firstName || '', lastName: custRes.lastName || '', phone: custRes.phone || '', email: custRes.email || '', address: custRes.address || '', notes: custRes.notes || '' });
+        }
       } else {
         setVehicleForm({ ...vehicleForm, plate: cleanPlate });
         setIsNewVehicle(true);
@@ -2310,6 +2334,176 @@ function FinancialPage({ tenantId }: { tenantId: string }) {
                   <td style={S.td}>₺{Number(o.paidAmount || 0).toLocaleString('tr-TR')}</td>
                   <td style={S.td}><strong style={{ color: Number(o.totalAmount) - Number(o.paidAmount) > 0 ? '#dc2626' : '#16a34a' }}>₺{(Number(o.totalAmount) - Number(o.paidAmount)).toLocaleString('tr-TR')}</strong></td>
                   <td style={S.td}><span style={S.badge(o.paymentStatus === 'PAID' ? 'green' : o.paymentStatus === 'PARTIAL' ? 'yellow' : 'red')}>{o.paymentStatus === 'PAID' ? 'Ödendi' : o.paymentStatus === 'PARTIAL' ? 'Kısmi' : 'Ödenmedi'}</span></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ============ MAINTENANCE SMS REMINDER PAGE ============
+function MaintenanceSmsPage({ tenantId }: { tenantId: string }) {
+  const { addToast } = useToast();
+  const [loading, setLoading] = useState(true);
+  const [due, setDue] = useState<any[]>([]);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+
+  const [showConfig, setShowConfig] = useState(false);
+  const [config, setConfig] = useState<any>({ usercode: '', senderTitle: '', template: '', hasPassword: false, configured: false });
+  const [cfgForm, setCfgForm] = useState({ usercode: '', senderTitle: '', template: '', password: '' });
+  const [saving, setSaving] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [result, setResult] = useState<any>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [cfg, dueRes] = await Promise.all([
+        smsApi.getConfig(tenantId),
+        smsApi.maintenanceDue(tenantId),
+      ]);
+      setConfig(cfg);
+      setCfgForm({ usercode: cfg.usercode || '', senderTitle: cfg.senderTitle || '', template: cfg.template || '', password: '' });
+      const list = Array.isArray(dueRes) ? dueRes : (dueRes?.data || []);
+      setDue(list);
+      setSelected(new Set(list.filter((d: any) => d.hasPhone).map((d: any) => d.vehicleId)));
+    } catch (e: any) {
+      addToast(e.message || 'Veriler yüklenemedi', 'error');
+    }
+    setLoading(false);
+  }, [tenantId]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const handleSaveConfig = async () => {
+    setSaving(true);
+    try {
+      const payload: any = { usercode: cfgForm.usercode, senderTitle: cfgForm.senderTitle, template: cfgForm.template };
+      if (cfgForm.password) payload.password = cfgForm.password;
+      const cfg = await smsApi.saveConfig(tenantId, payload);
+      setConfig(cfg);
+      setCfgForm(f => ({ ...f, password: '' }));
+      addToast('SMS ayarları kaydedildi', 'success');
+    } catch (e: any) {
+      addToast(e.message || 'Ayarlar kaydedilemedi', 'error');
+    }
+    setSaving(false);
+  };
+
+  const toggle = (id: string) => setSelected(prev => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+
+  const sendableIds = due.filter(d => d.hasPhone).map(d => d.vehicleId);
+  const allSelected = sendableIds.length > 0 && sendableIds.every(id => selected.has(id));
+  const toggleAll = () => setSelected(allSelected ? new Set() : new Set(sendableIds));
+
+  const handleSend = async () => {
+    if (sending) return;
+    const ids = Array.from(selected);
+    if (ids.length === 0) { addToast('Gönderilecek müşteri seçilmedi', 'info'); return; }
+    if (!config.configured) { setShowConfig(true); addToast('Önce NetGSM hesap bilgilerinizi kaydedin', 'error'); return; }
+    if (!window.confirm(`${ids.length} müşteriye bakım hatırlatma SMS'i gönderilsin mi?`)) return;
+    setSending(true);
+    setResult(null);
+    try {
+      const res = await smsApi.sendMaintenanceDue(tenantId, ids);
+      setResult(res);
+      addToast(`Gönderim bitti: ${res.success} başarılı, ${res.failed} hatalı`, res.failed > 0 ? 'error' : 'success');
+    } catch (e: any) {
+      addToast(e.message || 'Gönderim başarısız', 'error');
+    }
+    setSending(false);
+  };
+
+  const noPhoneCount = due.filter(d => !d.hasPhone).length;
+
+  return (
+    <div>
+      <div style={S.header}>
+        <h1 style={S.pageTitle}>📲 Bakım Hatırlatma SMS</h1>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button style={S.btnSecondary} onClick={() => setShowConfig(v => !v)}>{showConfig ? 'Ayarları Gizle' : '⚙️ SMS Ayarları'}</button>
+          <button style={{ ...(S.btnPrimary as any), width: 'auto' }} onClick={handleSend} disabled={sending || due.filter(d => d.hasPhone).length === 0}>
+            {sending ? 'Gönderiliyor...' : `Seçilenlere Gönder (${selected.size})`}
+          </button>
+        </div>
+      </div>
+
+      {!config.configured && !showConfig && (
+        <div style={S.error}>NetGSM hesap bilgileri tanımlı değil. SMS göndermek için önce <strong>⚙️ SMS Ayarları</strong> bölüminden kullanıcı kodu, şifre ve gönderen adını kaydedin.</div>
+      )}
+
+      {showConfig && (
+        <div style={S.card}>
+          <h3 style={{ marginBottom: 12, fontWeight: 600 }}>NetGSM Hesap Bilgileri</h3>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+            <div style={S.formGroup}><label style={S.label}>Kullanıcı Kodu</label><input style={S.input} value={cfgForm.usercode} onChange={e => setCfgForm({ ...cfgForm, usercode: e.target.value })} placeholder="NetGSM kullanıcı kodu" /></div>
+            <div style={S.formGroup}><label style={S.label}>Gönderen Adı (Title)</label><input style={S.input} value={cfgForm.senderTitle} onChange={e => setCfgForm({ ...cfgForm, senderTitle: e.target.value })} placeholder="Firma / servis adı" /></div>
+          </div>
+          <div style={S.formGroup}>
+            <label style={S.label}>Şifre {config.hasPassword ? '(kayıtlı — değiştirmek için yeni değer girin)' : ''}</label>
+            <input style={S.input} type="password" value={cfgForm.password} onChange={e => setCfgForm({ ...cfgForm, password: e.target.value })} placeholder={config.hasPassword ? '••••••••' : 'NetGSM şifresi'} />
+          </div>
+          <div style={S.formGroup}>
+            <label style={S.label}>Mesaj Şablonu</label>
+            <textarea style={{ ...S.input, minHeight: 70, resize: 'vertical' }} value={cfgForm.template} onChange={e => setCfgForm({ ...cfgForm, template: e.target.value })} />
+            <div style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>Değişkenler: {'{musteri} {ad} {plaka} {marka} {model} {bakim} {tarih} {km} {servis}'}</div>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end' }}><button style={{ ...(S.btnPrimary as any), width: 'auto' }} onClick={handleSaveConfig} disabled={saving}>{saving ? 'Kaydediliyor...' : 'Ayarları Kaydet'}</button></div>
+        </div>
+      )}
+
+      {result && (
+        <div style={{ ...S.card, border: '1px solid #e2e8f0' }}>
+          <h3 style={{ marginBottom: 8, fontWeight: 600 }}>Gönderim Sonucu</h3>
+          <div style={{ display: 'flex', gap: 16, fontSize: 14, marginBottom: 12 }}>
+            <span style={{ color: '#16a34a' }}>✓ Başarılı: <strong>{result.success}</strong></span>
+            <span style={{ color: '#dc2626' }}>✕ Hatalı: <strong>{result.failed}</strong></span>
+            {result.skipped > 0 && <span style={{ color: '#94a3b8' }}>Telefonu olmayan: <strong>{result.skipped}</strong></span>}
+          </div>
+          {result.results?.some((r: any) => !r.ok) && (
+            <div style={{ fontSize: 13, color: '#dc2626' }}>
+              {result.results.filter((r: any) => !r.ok).map((r: any) => <div key={r.vehicleId}>• {r.plate}: {r.error}</div>)}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div style={S.card}>
+        <div style={S.toolbar}>
+          <strong>{due.length}</strong> araç için bakım vadesi geçmiş.
+          {noPhoneCount > 0 && <span style={{ color: '#d97706', marginLeft: 8 }}>({noPhoneCount} müşterinin kayıtlı telefonu yok)</span>}
+          <button style={{ ...S.btnSecondary, marginLeft: 'auto' }} onClick={toggleAll}>{allSelected ? 'Seçimi Kaldır' : 'Tümünü Seç'}</button>
+        </div>
+        {loading ? <div style={S.empty}>Yükleniyor...</div> : due.length === 0 ? (
+          <div style={S.empty}>Vadesi geçmiş bakım bulunamadı. Araçların bakım planlarını "Araçlar" sayfasından tanımlayın.</div>
+        ) : (
+          <table style={S.table}>
+            <thead><tr>
+              <th style={{ ...S.th, width: 40 }}></th>
+              <th style={S.th}>Müşteri</th>
+              <th style={S.th}>Telefon</th>
+              <th style={S.th}>Plaka</th>
+              <th style={S.th}>Bakım</th>
+              <th style={S.th}>Gecikme</th>
+              <th style={S.th}>Mesaj</th>
+            </tr></thead>
+            <tbody>
+              {due.map(d => (
+                <tr key={d.vehicleId} style={{ opacity: d.hasPhone ? 1 : 0.55 }}>
+                  <td style={S.td}><input type="checkbox" disabled={!d.hasPhone} checked={selected.has(d.vehicleId)} onChange={() => toggle(d.vehicleId)} /></td>
+                  <td style={S.td}><strong>{d.customerName}</strong></td>
+                  <td style={S.td}>{d.phone || <span style={{ color: '#d97706' }}>tanımsız</span>}</td>
+                  <td style={S.td}>{d.plate}{d.brand ? ` • ${d.brand} ${d.model || ''}` : ''}</td>
+                  <td style={S.td}>{d.maintenanceTypeName}</td>
+                  <td style={S.td}>{d.overdueDays ? `${d.overdueDays} gün` : ''}{d.overdueDays && d.overdueKm ? ' / ' : ''}{d.overdueKm ? `${d.overdueKm.toLocaleString('tr-TR')} km` : ''}</td>
+                  <td style={{ ...S.td, fontSize: 12, color: '#64748b', maxWidth: 320 }}><div style={{ whiteSpace: 'pre-wrap' }}>{d.message}</div></td>
                 </tr>
               ))}
             </tbody>
@@ -3896,6 +4090,7 @@ function AppInner() {
           <Route path="/inventory" element={<InventoryPage tenantId={user.tenantId} />} />
           <Route path="/suppliers" element={<SuppliersPage tenantId={user.tenantId} />} />
           <Route path="/maintenance" element={<MaintenancePage tenantId={user.tenantId} />} />
+                    <Route path="/maintenance-sms" element={<MaintenanceSmsPage tenantId={user.tenantId} />} />
           <Route path="/estimates" element={<QuotesPage tenantId={user.tenantId} />} />
           <Route path="/invoices" element={<InvoicesPage tenantId={user.tenantId} />} />
           <Route path="/receivables" element={<ReceivablesPage tenantId={user.tenantId} />} />

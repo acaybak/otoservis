@@ -908,7 +908,7 @@ function Layout({ children, title }: { children: React.ReactNode; title: string 
 
   return (
     <div style={{ display: 'flex', minHeight: '100vh' }}>
-      <aside style={{ width: '240px', background: '#0f172a', color: 'white', display: 'flex', flexDirection: 'column', flexShrink: 0 }}>
+      <aside style={{ width: '240px', background: '#0f172a', color: 'white', display: 'flex', flexDirection: 'column', flexShrink: 0, height: '100vh', position: 'sticky', top: 0 }}>
         {/* Logo */}
         <div style={{ padding: '1.25rem 1rem', borderBottom: '1px solid #1e293b' }}>
           <h1 style={{ fontSize: '1.3rem', fontWeight: 800, letterSpacing: '-0.5px', margin: 0 }}>

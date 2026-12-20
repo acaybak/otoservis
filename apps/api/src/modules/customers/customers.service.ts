@@ -134,27 +134,13 @@ export class CustomersService {
       });
     });
 
-    await this.auditService.log({
+    await this.recordChange({
       tenantId,
       userId,
       action: 'CUSTOMER_CREATED',
-      entity: 'Customer',
       entityId: customer!.id,
+      operationType: 'CREATE',
       newValue: customer,
-    });
-
-    // Create sync operation for desktop sync
-    await this.prisma.syncOperation.create({
-      data: {
-        tenantId,
-        deviceId: 'web', // Web client
-        operationId: randomUUID(),
-        entityId: customer!.id,
-        entityType: 'CUSTOMER',
-        operationType: 'CREATE',
-        payload: customer as any,
-        status: 'SYNCED',
-      },
     });
 
     this.logger.log(`Customer created: ${customer!.id}`);
@@ -188,28 +174,14 @@ export class CustomersService {
       include: { addresses: true, contacts: true },
     });
 
-    await this.auditService.log({
+    await this.recordChange({
       tenantId,
       userId,
       action: 'CUSTOMER_UPDATED',
-      entity: 'Customer',
       entityId: id,
+      operationType: 'UPDATE',
       oldValue: existing,
       newValue: updated,
-    });
-
-    // Create sync operation for desktop sync
-    await this.prisma.syncOperation.create({
-      data: {
-        tenantId,
-        deviceId: 'web',
-        operationId: randomUUID(),
-        entityId: id,
-        entityType: 'CUSTOMER',
-        operationType: 'UPDATE',
-        payload: updated as any,
-        status: 'SYNCED',
-      },
     });
 
     return updated;
@@ -240,29 +212,69 @@ export class CustomersService {
 
     await this.prisma.customer.delete({ where: { id } });
 
-    await this.auditService.log({
+    await this.recordChange({
       tenantId,
       userId,
       action: 'CUSTOMER_DELETED',
-      entity: 'Customer',
       entityId: id,
+      operationType: 'DELETE',
       oldValue: existing,
     });
 
-    // Create sync operation for desktop sync
-    await this.prisma.syncOperation.create({
-      data: {
-        tenantId,
-        deviceId: 'web',
-        operationId: randomUUID(),
-        entityId: id,
-        entityType: 'CUSTOMER',
-        operationType: 'DELETE',
-        payload: {},
-        status: 'SYNCED',
-      },
-    });
-
     return { message: 'Müşteri başarıyla silindi.' };
+  }
+
+  /**
+   * Kayıt sonrasında tutulan yardımcı kayıtlar: audit log + masaüstü sync kaydı.
+   *
+   * `deviceId` bilinçli olarak boş: 'web' sabiti devices tablosunda bir satıra
+   * karşılık gelmediği için foreign key ihlali (P2003) üretiyor, müşteri kaydı
+   * tamamlanmış olsa bile istek 500'e düşüyordu. Desktop taraf delta çekiminde
+   * entity tablolarını kullandığı için bu kayıt zorunlu değildir; buradaki bir
+   * hata asıl işlemi başarısız göstermez.
+   */
+  private async recordChange(params: {
+    tenantId: string;
+    userId?: string;
+    action: string;
+    entityId: string;
+    operationType: 'CREATE' | 'UPDATE' | 'DELETE';
+    oldValue?: unknown;
+    newValue?: unknown;
+  }) {
+    try {
+      await this.auditService.log({
+        tenantId: params.tenantId,
+        userId: params.userId,
+        action: params.action,
+        entity: 'Customer',
+        entityId: params.entityId,
+        oldValue: params.oldValue,
+        newValue: params.newValue,
+      });
+    } catch (err) {
+      this.logger.warn(
+        `Audit log failed (${params.action}/${params.entityId}): ${(err as Error).message}`,
+      );
+    }
+
+    try {
+      await this.prisma.syncOperation.create({
+        data: {
+          tenantId: params.tenantId,
+          deviceId: null,
+          operationId: randomUUID(),
+          entityId: params.entityId,
+          entityType: 'CUSTOMER',
+          operationType: params.operationType,
+          payload: (params.newValue ?? {}) as any,
+          status: 'SYNCED',
+        },
+      });
+    } catch (err) {
+      this.logger.warn(
+        `Sync operation record failed (${params.operationType}/${params.entityId}): ${(err as Error).message}`,
+      );
+    }
   }
 }

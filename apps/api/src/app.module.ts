@@ -27,6 +27,7 @@ import { AdminModule } from './modules/admin/admin.module';
 import { LicensesModule } from './modules/licenses/licenses.module';
 import { QuotesModule } from './modules/quotes/quotes.module';
 import { HealthModule } from './modules/health/health.module';
+import { SmsModule } from './modules/sms/sms.module';
 
 @Module({
   imports: [
@@ -65,6 +66,7 @@ import { HealthModule } from './modules/health/health.module';
     AdminModule,
     LicensesModule,
     HealthModule,
+    SmsModule,
   ],
   providers: [
     SeedService,

@@ -277,3 +277,13 @@ export const invoiceApi = {
   create: (tenantId: string, data: any) => api.post<any>('/accounting/invoices', data, tenantId),
   update: (tenantId: string, id: string, data: any) => api.patch<any>(`/accounting/invoices/${id}`, data, tenantId),
 };
+
+// SMS (Bakım hatırlatma — NetGSM)
+export const smsApi = {
+  getConfig: (tenantId: string) => api.get<any>('/sms/config', tenantId),
+  saveConfig: (tenantId: string, data: { usercode?: string; password?: string; senderTitle?: string; template?: string }) =>
+    api.put<any>('/sms/config', data, tenantId),
+  maintenanceDue: (tenantId: string) => api.get<any>('/sms/maintenance-due', tenantId),
+  sendMaintenanceDue: (tenantId: string, vehicleIds?: string[]) =>
+    api.post<any>('/sms/maintenance-due/send', { vehicleIds }, tenantId),
+};

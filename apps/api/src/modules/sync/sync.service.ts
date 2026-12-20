@@ -4,7 +4,7 @@ import { Prisma } from '@otoservis/database';
 import { randomUUID } from 'crypto';
 import {
   createCustomerSchema,
-  createVehicleSchema,
+  syncVehicleSchema,
   createAppointmentSchema,
   createProductSchema,
   addPartSchema,
@@ -161,7 +161,10 @@ export class SyncService {
       }
 
       case 'VEHICLE': {
-        const { customerId, ...data } = createVehicleSchema.parse(p);
+        // Push payload'ı tam satır anlığıdır: createVehicleSchema (boş alanı
+        // düşürür) yerine syncVehicleSchema kullanılır, böylece kullanıcının
+        // temizlediği ('') alanlar bulutta da temizlenir.
+        const { customerId, ...data } = syncVehicleSchema.parse(p);
         const plateNormalized = String(data.plate).toUpperCase().replace(/[^0-9A-Z]/g, '');
         await this.prisma.vehicle.upsert({
           where: { id: entityId },

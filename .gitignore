@@ -51,3 +51,9 @@ pnpm-debug.log*
 # Qoder
 .qoder/
 .neon
+
+# Diagnostic screenshots (local debugging artifacts)
+/console_error_screenshot.png
+/console_screenshot.png
+/screenshot-vehicle-detail-error.png
+/screenshot-vehicles-list.png

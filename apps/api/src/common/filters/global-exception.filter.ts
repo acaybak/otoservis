@@ -38,7 +38,7 @@ export class GlobalExceptionFilter implements ExceptionFilter {
         message = exception.message;
         code = this.getHttpCode(status);
       }
-    } else if (exception instanceof ZodError) {
+    } else if (isZodError(exception)) {
       status = HttpStatus.BAD_REQUEST;
       message = 'Doğrulama hatası.';
       code = 'VALIDATION_ERROR';
@@ -50,6 +50,16 @@ export class GlobalExceptionFilter implements ExceptionFilter {
         }
         details[field].push(issue.message);
       }
+    } else if (isPrismaKnownError(exception)) {
+      // Prisma hataları HttpException olmadığı için aksi halde anonim 500'e düşerdi
+      const mapped = this.mapPrismaError(exception.code);
+      status = mapped.status;
+      message = mapped.message;
+      code = mapped.code;
+      this.logger.error(
+        `Prisma ${exception.code}: ${exception.message}`,
+        exception.stack,
+      );
     } else if (exception instanceof Error) {
       this.logger.error(
         `Unhandled exception: ${exception.message}`,
@@ -84,4 +94,70 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     };
     return codeMap[status] || 'UNKNOWN_ERROR';
   }
+
+  private mapPrismaError(prismaCode: string): {
+    status: HttpStatus;
+    code: string;
+    message: string;
+  } {
+    switch (prismaCode) {
+      case 'P2002':
+        return {
+          status: HttpStatus.CONFLICT,
+          code: 'CONFLICT',
+          message: 'Bu değerle daha önce bir kayıt oluşturulmuş.',
+        };
+      case 'P2003':
+        return {
+          status: HttpStatus.BAD_REQUEST,
+          code: 'INVALID_REFERENCE',
+          message: 'İlişkili kayıt bulunamadı. Seçilen değerleri kontrol edin.',
+        };
+      case 'P2025':
+        return {
+          status: HttpStatus.NOT_FOUND,
+          code: 'NOT_FOUND',
+          message: 'Kayıt bulunamadı.',
+        };
+      case 'P2011':
+      case 'P2012':
+        return {
+          status: HttpStatus.BAD_REQUEST,
+          code: 'MISSING_FIELD',
+          message: 'Zorunlu alanlar eksik.',
+        };
+      default:
+        return {
+          status: HttpStatus.INTERNAL_SERVER_ERROR,
+          code: 'DATABASE_ERROR',
+          message: 'Veritabanı işlemi sırasında hata oluştu.',
+        };
+    }
+  }
+}
+
+/**
+ * `@otoservis/validation` paketi ile API farklı bir zod kopyası kullanıyor
+ * olabileceğinden `instanceof ZodError` güvenilmez (yanlışsa hata 500'e düşer).
+ * Bu yüzden yapısal olarak da tespit edilir.
+ */
+function isZodError(exception: unknown): exception is ZodError {
+  if (exception instanceof ZodError) return true;
+  return (
+    exception instanceof Error &&
+    (exception as Error).name === 'ZodError' &&
+    Array.isArray((exception as unknown as { issues?: unknown }).issues)
+  );
+}
+
+/** PrismaKnownError: `instanceof` yerine `code` alanına bakılır (kopya riski). */
+function isPrismaKnownError(
+  exception: unknown,
+): exception is Error & { code: string } {
+  return (
+    exception instanceof Error &&
+    typeof (exception as unknown as { code?: unknown }).code === 'string' &&
+    /^P\d{3,4}$/.test((exception as unknown as { code: string }).code) &&
+    exception.constructor.name.startsWith('PrismaClient')
+  );
 }
