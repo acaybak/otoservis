@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Link, useNavigate, useParams } from 'react-router-dom';
 
-const API_BASE = import.meta.env.VITE_API_URL || 'https://otoservis-api-lsuv.onrender.com/api/v1';
+const API_BASE = import.meta.env.VITE_API_URL || 'https://api.otoservisapp.com/api/v1';
 
 // ============================================================================
 // Responsive (Mobile)

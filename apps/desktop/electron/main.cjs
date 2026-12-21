@@ -1728,7 +1728,7 @@ function repairServerUrl() {
   let host = '';
   try { host = new URL(current).hostname; } catch { return; }
   if (host !== 'localhost' && host !== '127.0.0.1') return;
-  setMeta('serverUrl', 'https://otoservis-api-lsuv.onrender.com');
+  setMeta('serverUrl', 'https://api.otoservisapp.com');
   setMeta('user', null);
   setMeta('accessToken', null);
   setMeta('refreshToken', null);
@@ -1743,13 +1743,16 @@ app.whenReady().then(() => {
   getDb(); // initialize local database
   repairServerUrl(); // fix installs that were configured against localhost
   
-  // Migrate old API URL to new one
-  const oldUrl = 'https://otoservis-api.onrender.com';
-  const newUrl = 'https://otoservis-api-lsuv.onrender.com';
+  // Migrate legacy API URLs to the new permanent host (Oracle Always Free).
+  const legacyUrls = [
+    'https://otoservis-api.onrender.com',
+    'https://otoservis-api-lsuv.onrender.com',
+  ];
+  const newUrl = 'https://api.otoservisapp.com';
   const currentUrl = getMeta('serverUrl');
-  if (currentUrl && currentUrl.includes(oldUrl)) {
+  if (currentUrl && legacyUrls.some((legacy) => currentUrl.includes(legacy))) {
     setMeta('serverUrl', newUrl);
-    console.log('Migrated server URL from old to new host');
+    console.log('Migrated server URL from legacy Render host to api.otoservisapp.com');
   }
   
   registerIpc();

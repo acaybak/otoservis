@@ -350,7 +350,7 @@ function ZoomControls() {
 // Setup screen (first run: server address)
 // ============================================================================
 function SetupScreen({ onDone }: { onDone: () => void }) {
-  const [serverUrl, setServerUrl] = useState('https://otoservis-api-lsuv.onrender.com');
+  const [serverUrl, setServerUrl] = useState('https://api.otoservisapp.com');
   const [saving, setSaving] = useState(false);
 
   const handleSave = async () => {
@@ -540,7 +540,7 @@ function RegisterPage() {
 
     setLoading(true);
     try {
-      const serverUrl = (await bridge?.getConfig())?.serverUrl || 'https://otoservis-api-lsuv.onrender.com/api/v1';
+      const serverUrl = (await bridge?.getConfig())?.serverUrl || 'https://api.otoservisapp.com/api/v1';
       const res = await fetch(`${serverUrl.replace('/api/v1', '')}/api/v1/tenants/setup`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
