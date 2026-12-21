@@ -1,0 +1,10 @@
+# Caddy otomatik HTTPS (Let's Encrypt) alir; domain'in A kaydi bu VM'in
+# public IP'sine isaret etmeli ve 80/443 acik olmali.
+api.otoservisapp.com {
+	reverse_proxy 127.0.0.1:3000
+}
+
+# Istemezsen bu blogu sil. Portal/web ayni makinede host edilecekse ornek:
+# app.otoservisapp.com {
+# 	reverse_proxy 127.0.0.1:3000
+# }

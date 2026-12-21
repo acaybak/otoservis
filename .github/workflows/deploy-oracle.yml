@@ -1,0 +1,32 @@
+name: Deploy API to Oracle
+
+# Oracle Always Free VM'ine SSH ile deploy. Aktif etmek icin repo secret'lari:
+#   ORACLE_HOST  = VM public IP
+#   ORACLE_USER  = ssh kullanicisi (Ubuntu => "ubuntu", OracleLinux => "opc")
+#   ORACLE_SSH_KEY = özel anahtar (private key) tam metni
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'apps/api/**'
+      - 'packages/**'
+      - 'deploy/oracle/**'
+      - 'pnpm-lock.yaml'
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    # ORACLE_HOST secret'i tanimlanana kadar atla (bosuna fail olmasin).
+    if: ${{ secrets.ORACLE_HOST != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: SSH deploy
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.ORACLE_HOST }}
+          username: ${{ secrets.ORACLE_USER }}
+          key: ${{ secrets.ORACLE_SSH_KEY }}
+          script_stop: true
+          script: |
+            cd ~/otoservis/deploy/oracle
+            bash deploy.sh

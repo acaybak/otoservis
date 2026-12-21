@@ -1,0 +1,65 @@
+# =============================================================================
+# Oracle Cloud "Always Free" (ARM Ampere) icin uretim yigini.
+# Yaklasim: Postgres Neon'da KALIR (bedava + veri tasimasi yok). Bu makinede
+# yalnizca NestJS API + Caddy (otomatik HTTPS) koşar. Web zaten Vercel'de.
+#
+# Kullanim (VM ilk kurulduktan sonra):
+#   cd deploy/oracle
+#   cp .env.example .env      # .env icine Neon DATABASE_URL + secret'leri yaz
+#   docker compose up -d --build
+#
+# Not: api container'i Dockerfile CMD'siyle `prisma migrate deploy` calistirir
+# (Neon semasi zaten mevcut oldugu icin no-op/idepotent'tir), sonra sunucuyu baslatir.
+# =============================================================================
+
+services:
+  api:
+    build:
+      context: ../..
+      dockerfile: apps/api/Dockerfile
+    restart: always
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      API_PORT: "3000"
+      API_HOST: 0.0.0.0
+    # Sadece Caddy'nin erisebilmesi icin yalnizca localhost'a bagla.
+    ports:
+      - "127.0.0.1:3000:3000"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+
+  # ISTEGBAĞLI: Neon yerine kendi Postgres'ini bu makinede calistirmak istersen:
+  #   docker compose --profile localdb up -d
+  # ve .env'de DATABASE_URL'u postgresql://otoservis:<pw>@postgres:5432/otoservis yap.
+  postgres:
+    profiles: ["localdb"]
+    image: postgres:16-alpine
+    restart: always
+    environment:
+      POSTGRES_USER: otoservis
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-strong}
+      POSTGRES_DB: otoservis
+    volumes:
+      - otoservis_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U otoservis"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  caddy_data:
+  caddy_config:
+  otoservis_pgdata:
