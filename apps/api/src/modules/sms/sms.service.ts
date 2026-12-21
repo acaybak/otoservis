@@ -23,12 +23,30 @@ export interface SmsConfigDto {
   hasPassword: boolean;
 }
 
+export type MaintenanceStatus = 'OVERDUE' | 'DUE_SOON' | 'UPCOMING';
+
+export interface DueListOptions {
+  // Belirli bir bakım türüne (örn. "Yağ Bakımı") göre daralt.
+  maintenanceTypeId?: string;
+  // overdue: sadece vadesi geçenler, soon: geçenler + yaklaşanlar, all: + yakın dönem.
+  scope?: 'overdue' | 'soon' | 'all';
+}
+
+export interface MaintenanceTypeOption {
+  id: string;
+  name: string;
+}
+
 export interface MaintenanceDueItem {
+  // Araç + bakım türü birleşik anahtarı (seçim/gönderim için).
+  key: string;
+  vehicleId: string;
+  maintenanceTypeId: string;
+  status: MaintenanceStatus;
   customerId: string | null;
   customerName: string;
   phone: string | null;
   hasPhone: boolean;
-  vehicleId: string;
   plate: string;
   brand: string | null;
   model: string | null;
@@ -37,6 +55,8 @@ export interface MaintenanceDueItem {
   nextDueKm: number | null;
   overdueKm: number | null;
   overdueDays: number | null;
+  daysRemaining: number | null;
+  kmRemaining: number | null;
   message: string;
 }
 
@@ -106,16 +126,40 @@ export class SmsService {
   // VADESİ GEÇMİŞ BAKIM LİSTESİ
   // -------------------------------------------------------------------------
 
-  async getMaintenanceDueList(tenantId: string): Promise<MaintenanceDueItem[]> {
+  // Kiracının aktif bakım türleri (filtre kutusu için).
+  async listMaintenanceTypes(tenantId: string): Promise<MaintenanceTypeOption[]> {
+    const rows = await this.prisma.maintenanceType.findMany({
+      where: { tenantId, isActive: true },
+      select: { id: true, name: true },
+      orderBy: { name: 'asc' },
+    });
+    return rows;
+  }
+
+  async getMaintenanceDueList(
+    tenantId: string,
+    opts: DueListOptions = {},
+  ): Promise<MaintenanceDueItem[]> {
+    const scope = opts.scope || 'overdue';
+    const allowed: Record<string, MaintenanceStatus[]> = {
+      overdue: ['OVERDUE'],
+      soon: ['OVERDUE', 'DUE_SOON'],
+      all: ['OVERDUE', 'DUE_SOON', 'UPCOMING'],
+    };
+    const accept = new Set<string>(allowed[scope] || allowed.overdue);
+
+    const where: any = {
+      tenantId,
+      OR: [{ lastKm: { not: null } }, { lastDate: { not: null } }],
+    };
+    if (opts.maintenanceTypeId) where.maintenanceTypeId = opts.maintenanceTypeId;
+
     const [tenant, rows] = await Promise.all([
       this.prisma.tenant.findUnique({ where: { id: tenantId }, select: { name: true } }),
       this.prisma.vehicleMaintenance.findMany({
-        where: {
-          tenantId,
-          OR: [{ lastKm: { not: null } }, { lastDate: { not: null } }],
-        },
+        where,
         include: {
-          maintenanceType: { select: { name: true, intervalKm: true, intervalDays: true } },
+          maintenanceType: { select: { id: true, name: true, intervalKm: true, intervalDays: true } },
           vehicle: {
             select: {
               id: true,
@@ -137,17 +181,17 @@ export class SmsService {
     const template = (config.template || DEFAULT_TEMPLATE).trim() || DEFAULT_TEMPLATE;
     const now = Date.now();
 
-    // Bir araçta birden fazla gecikmiş bakım tipi olabilir; araç başına en acil
-    // olanı tek bir mesaj olarak toplarız.
-    const byVehicle = new Map<string, MaintenanceDueItem>();
+    // Araç başına birden fazla bakım türü ayrı birer satır olarak döner; böylece
+    // firma örneğin yalnızca "Yağ Bakımı" vadesi gelenleri seçebilir.
+    const out: MaintenanceDueItem[] = [];
 
     for (const row of rows) {
       const v = row.vehicle;
-      if (!v) continue;
-
       const type = row.maintenanceType;
-      const intervalKm = row.intervalKm ?? type?.intervalKm ?? null;
-      const intervalDays = row.intervalDays ?? type?.intervalDays ?? null;
+      if (!v || !type) continue;
+
+      const intervalKm = row.intervalKm ?? type.intervalKm ?? null;
+      const intervalDays = row.intervalDays ?? type.intervalDays ?? null;
 
       // public.service ile birebir aynı vade hesabı
       const currentKm = v.km ?? row.lastKm ?? 0;
@@ -159,7 +203,7 @@ export class SmsService {
       const kmRemaining = nextDueKm != null ? nextDueKm - currentKm : null;
       const daysRemaining = nextDueDate ? Math.ceil((nextDueDate.getTime() - now) / 86400000) : null;
 
-      let status = 'OK';
+      let status: MaintenanceStatus | 'OK' = 'OK';
       if ((kmRemaining !== null && kmRemaining <= 0) || (daysRemaining !== null && daysRemaining <= 0)) {
         status = 'OVERDUE';
       } else if ((kmRemaining !== null && kmRemaining <= 1000) || (daysRemaining !== null && daysRemaining <= 7)) {
@@ -168,7 +212,7 @@ export class SmsService {
         status = 'UPCOMING';
       }
 
-      if (status !== 'OVERDUE') continue;
+      if (!accept.has(status)) continue;
 
       const customer = v.vehicleOwners?.[0]?.customer ?? null;
       const normalizedPhone = this.normalizeTrPhone(customer?.phone);
@@ -176,41 +220,48 @@ export class SmsService {
         ? `${customer.firstName || ''} ${customer.lastName || ''}`.trim()
         : 'Değerli Müşterimiz';
 
-      const item: MaintenanceDueItem = {
+      out.push({
+        key: `${v.id}__${type.id}`,
+        vehicleId: v.id,
+        maintenanceTypeId: type.id,
+        status: status as MaintenanceStatus,
         customerId: customer?.id ?? null,
         customerName,
         phone: normalizedPhone,
         hasPhone: Boolean(normalizedPhone),
-        vehicleId: v.id,
         plate: v.plate,
         brand: v.brand ?? null,
         model: v.model ?? null,
-        maintenanceTypeName: type?.name || 'periyodik bakım',
+        maintenanceTypeName: type.name || 'periyodik bakım',
         nextDueDate: nextDueDate ? nextDueDate.toISOString() : null,
         nextDueKm,
         overdueKm: kmRemaining !== null && kmRemaining < 0 ? Math.abs(kmRemaining) : null,
         overdueDays: daysRemaining !== null && daysRemaining < 0 ? Math.abs(daysRemaining) : null,
+        daysRemaining,
+        kmRemaining,
         message: this.renderTemplate(template, {
           musteri: customerName.split(' ')[0] || customerName,
           ad: customer?.firstName || 'Müşterimiz',
           plaka: v.plate,
           marka: v.brand || '',
           model: v.model || '',
-          bakim: type?.name || 'periyodik bakım',
+          bakim: type.name || 'periyodik bakım',
           tarih: nextDueDate ? this.formatDateTr(nextDueDate) : '',
           km: nextDueKm != null ? nextDueKm.toLocaleString('tr-TR') : '',
           servis: tenant?.name || 'Servisimiz',
         }),
-      };
-
-      // Araç başına en acil (en çok gecikmiş) girdiyi koru.
-      const existing = byVehicle.get(v.id);
-      if (!existing || (item.overdueDays ?? 0) + (item.overdueKm ?? 0) > (existing.overdueDays ?? 0) + (existing.overdueKm ?? 0)) {
-        byVehicle.set(v.id, item);
-      }
+      });
     }
 
-    return Array.from(byVehicle.values());
+    // En acilden (gecikmiş) başlayıp yaklaşanlara doğru sırala.
+    const rank: Record<string, number> = { OVERDUE: 0, DUE_SOON: 1, UPCOMING: 2, OK: 3 };
+    out.sort((a, b) => {
+      const r = rank[a.status] - rank[b.status];
+      if (r !== 0) return r;
+      return (b.overdueDays ?? 0) + (b.overdueKm ?? 0) - ((a.overdueDays ?? 0) + (a.overdueKm ?? 0));
+    });
+
+    return out;
   }
 
   // -------------------------------------------------------------------------
@@ -220,7 +271,7 @@ export class SmsService {
   async sendMaintenanceDue(
     tenantId: string,
     userId: string | null,
-    vehicleIds?: string[],
+    items?: { vehicleId: string; maintenanceTypeId: string }[],
   ): Promise<{ total: number; success: number; failed: number; skipped: number; results: any[] }> {
     const settings = await this.getRawSettings(tenantId);
     if (!settings.usercode || !settings.password || !settings.senderTitle) {
@@ -229,14 +280,31 @@ export class SmsService {
       );
     }
 
-    let due = await this.getMaintenanceDueList(tenantId);
-    if (Array.isArray(vehicleIds) && vehicleIds.length > 0) {
-      const set = new Set(vehicleIds);
-      due = due.filter((d) => set.has(d.vehicleId));
+    // Tüm kapsamı çekip seçilen (araç + bakım türü) anahtarlarıyla eşleştir.
+    const due = await this.getMaintenanceDueList(tenantId, { scope: 'all' });
+    let chosen: MaintenanceDueItem[];
+    if (Array.isArray(items) && items.length > 0) {
+      const set = new Set(items.map((i) => `${i.vehicleId}__${i.maintenanceTypeId}`));
+      chosen = due.filter((d) => set.has(d.key));
+    } else {
+      // Geriye uyum: seçim gelmezse tüm gecikmiş bakım türleri gönderilir.
+      chosen = due.filter((d) => d.status === 'OVERDUE');
     }
 
-    const sendable = due.filter((d) => d.hasPhone);
-    const skipped = due.length - sendable.length;
+    // Aynı kişiye aynı metinle mükerrer SMS atmamak için telefon+mesaj bazında tekle.
+    const seen = new Set<string>();
+    const sendable: MaintenanceDueItem[] = [];
+    let skipped = 0;
+    for (const item of chosen) {
+      if (!item.hasPhone) {
+        skipped += 1;
+        continue;
+      }
+      const dedupKey = `${item.phone}__${item.message}`;
+      if (seen.has(dedupKey)) continue;
+      seen.add(dedupKey);
+      sendable.push(item);
+    }
 
     const results: any[] = [];
     let success = 0;
@@ -262,6 +330,8 @@ export class SmsService {
               code: r.code,
               phone: item.phone,
               customerId: item.customerId,
+              maintenanceTypeId: item.maintenanceTypeId,
+              maintenanceTypeName: item.maintenanceTypeName,
               message: item.message,
             } as any,
           },
@@ -271,8 +341,10 @@ export class SmsService {
       }
 
       results.push({
+        key: item.key,
         vehicleId: item.vehicleId,
         plate: item.plate,
+        maintenanceTypeName: item.maintenanceTypeName,
         customerName: item.customerName,
         phone: item.phone,
         ok: r.ok,
@@ -281,7 +353,7 @@ export class SmsService {
       });
     }
 
-    return { total: due.length, success, failed, skipped, results };
+    return { total: chosen.length, success, failed, skipped, results };
   }
 
   private async sendOne(

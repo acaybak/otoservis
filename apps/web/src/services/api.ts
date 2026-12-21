@@ -283,7 +283,14 @@ export const smsApi = {
   getConfig: (tenantId: string) => api.get<any>('/sms/config', tenantId),
   saveConfig: (tenantId: string, data: { usercode?: string; password?: string; senderTitle?: string; template?: string }) =>
     api.put<any>('/sms/config', data, tenantId),
-  maintenanceDue: (tenantId: string) => api.get<any>('/sms/maintenance-due', tenantId),
-  sendMaintenanceDue: (tenantId: string, vehicleIds?: string[]) =>
-    api.post<any>('/sms/maintenance-due/send', { vehicleIds }, tenantId),
+  maintenanceTypes: (tenantId: string) => api.get<any>('/sms/maintenance-types', tenantId),
+  maintenanceDue: (tenantId: string, params?: { maintenanceTypeId?: string; scope?: 'overdue' | 'soon' | 'all' }) => {
+    const qs = new URLSearchParams();
+    if (params?.maintenanceTypeId) qs.set('maintenanceTypeId', params.maintenanceTypeId);
+    if (params?.scope) qs.set('scope', params.scope);
+    const s = qs.toString();
+    return api.get<any>(`/sms/maintenance-due${s ? `?${s}` : ''}`, tenantId);
+  },
+  sendMaintenanceDue: (tenantId: string, items?: { vehicleId: string; maintenanceTypeId: string }[]) =>
+    api.post<any>('/sms/maintenance-due/send', { items }, tenantId),
 };

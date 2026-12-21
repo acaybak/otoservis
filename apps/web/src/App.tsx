@@ -2345,11 +2345,15 @@ function FinancialPage({ tenantId }: { tenantId: string }) {
 }
 
 // ============ MAINTENANCE SMS REMINDER PAGE ============
+const SMS_STATUS_LABEL: Record<string, string> = { OVERDUE: 'Gecikmiş', DUE_SOON: 'Yaklaşıyor', UPCOMING: 'Yakın' };
+
 function MaintenanceSmsPage({ tenantId }: { tenantId: string }) {
   const { addToast } = useToast();
   const [loading, setLoading] = useState(true);
   const [due, setDue] = useState<any[]>([]);
+  const [types, setTypes] = useState<any[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [filters, setFilters] = useState<{ maintenanceTypeId: string; scope: 'overdue' | 'soon' | 'all' }>({ maintenanceTypeId: '', scope: 'overdue' });
 
   const [showConfig, setShowConfig] = useState(false);
   const [config, setConfig] = useState<any>({ usercode: '', senderTitle: '', template: '', hasPassword: false, configured: false });
@@ -2358,25 +2362,39 @@ function MaintenanceSmsPage({ tenantId }: { tenantId: string }) {
   const [sending, setSending] = useState(false);
   const [result, setResult] = useState<any>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const loadConfigAndTypes = useCallback(async () => {
     try {
-      const [cfg, dueRes] = await Promise.all([
+      const [cfg, tp] = await Promise.all([
         smsApi.getConfig(tenantId),
-        smsApi.maintenanceDue(tenantId),
+        smsApi.maintenanceTypes(tenantId),
       ]);
       setConfig(cfg);
       setCfgForm({ usercode: cfg.usercode || '', senderTitle: cfg.senderTitle || '', template: cfg.template || '', password: '' });
+      setTypes(Array.isArray(tp) ? tp : (tp?.data || []));
+    } catch (e: any) {
+      addToast(e.message || 'Ayarlar yüklenemedi', 'error');
+    }
+  }, [tenantId]);
+
+  const loadDue = useCallback(async () => {
+    setLoading(true);
+    try {
+      const dueRes = await smsApi.maintenanceDue(tenantId, {
+        maintenanceTypeId: filters.maintenanceTypeId || undefined,
+        scope: filters.scope,
+      });
       const list = Array.isArray(dueRes) ? dueRes : (dueRes?.data || []);
       setDue(list);
-      setSelected(new Set(list.filter((d: any) => d.hasPhone).map((d: any) => d.vehicleId)));
+      setSelected(new Set(list.filter((d: any) => d.hasPhone).map((d: any) => d.key)));
+      setResult(null);
     } catch (e: any) {
       addToast(e.message || 'Veriler yüklenemedi', 'error');
     }
     setLoading(false);
-  }, [tenantId]);
+  }, [tenantId, filters]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { loadConfigAndTypes(); }, [loadConfigAndTypes]);
+  useEffect(() => { loadDue(); }, [loadDue]);
 
   const handleSaveConfig = async () => {
     setSaving(true);
@@ -2387,32 +2405,33 @@ function MaintenanceSmsPage({ tenantId }: { tenantId: string }) {
       setConfig(cfg);
       setCfgForm(f => ({ ...f, password: '' }));
       addToast('SMS ayarları kaydedildi', 'success');
+      loadDue();
     } catch (e: any) {
       addToast(e.message || 'Ayarlar kaydedilemedi', 'error');
     }
     setSaving(false);
   };
 
-  const toggle = (id: string) => setSelected(prev => {
+  const toggle = (key: string) => setSelected(prev => {
     const next = new Set(prev);
-    if (next.has(id)) next.delete(id); else next.add(id);
+    if (next.has(key)) next.delete(key); else next.add(key);
     return next;
   });
 
-  const sendableIds = due.filter(d => d.hasPhone).map(d => d.vehicleId);
-  const allSelected = sendableIds.length > 0 && sendableIds.every(id => selected.has(id));
-  const toggleAll = () => setSelected(allSelected ? new Set() : new Set(sendableIds));
+  const sendableKeys = due.filter(d => d.hasPhone).map(d => d.key);
+  const allSelected = sendableKeys.length > 0 && sendableKeys.every(k => selected.has(k));
+  const toggleAll = () => setSelected(allSelected ? new Set() : new Set(sendableKeys));
 
   const handleSend = async () => {
     if (sending) return;
-    const ids = Array.from(selected);
-    if (ids.length === 0) { addToast('Gönderilecek müşteri seçilmedi', 'info'); return; }
+    const items = due.filter(d => selected.has(d.key)).map(d => ({ vehicleId: d.vehicleId, maintenanceTypeId: d.maintenanceTypeId }));
+    if (items.length === 0) { addToast('Gönderilecek müşteri seçilmedi', 'info'); return; }
     if (!config.configured) { setShowConfig(true); addToast('Önce NetGSM hesap bilgilerinizi kaydedin', 'error'); return; }
-    if (!window.confirm(`${ids.length} müşteriye bakım hatırlatma SMS'i gönderilsin mi?`)) return;
+    if (!window.confirm(`${items.length} kayıta bakım hatırlatma SMS'i gönderilsin mi?`)) return;
     setSending(true);
     setResult(null);
     try {
-      const res = await smsApi.sendMaintenanceDue(tenantId, ids);
+      const res = await smsApi.sendMaintenanceDue(tenantId, items);
       setResult(res);
       addToast(`Gönderim bitti: ${res.success} başarılı, ${res.failed} hatalı`, res.failed > 0 ? 'error' : 'success');
     } catch (e: any) {
@@ -2422,6 +2441,20 @@ function MaintenanceSmsPage({ tenantId }: { tenantId: string }) {
   };
 
   const noPhoneCount = due.filter(d => !d.hasPhone).length;
+  const overdueCount = due.filter(d => d.status === 'OVERDUE').length;
+
+  const dueText = (d: any) => {
+    if (d.status === 'OVERDUE') {
+      const parts: string[] = [];
+      if (d.overdueDays) parts.push(`${d.overdueDays} gün geçti`);
+      if (d.overdueKm) parts.push(`${d.overdueKm.toLocaleString('tr-TR')} km aşıldı`);
+      return parts.join(' / ') || 'vadesi geçmiş';
+    }
+    const parts: string[] = [];
+    if (d.daysRemaining != null && d.daysRemaining >= 0) parts.push(`${d.daysRemaining} gün kaldı`);
+    if (d.kmRemaining != null && d.kmRemaining >= 0) parts.push(`${d.kmRemaining.toLocaleString('tr-TR')} km kaldı`);
+    return parts.join(' / ') || '—';
+  };
 
   return (
     <div>
@@ -2429,7 +2462,7 @@ function MaintenanceSmsPage({ tenantId }: { tenantId: string }) {
         <h1 style={S.pageTitle}>📲 Bakım Hatırlatma SMS</h1>
         <div style={{ display: 'flex', gap: 8 }}>
           <button style={S.btnSecondary} onClick={() => setShowConfig(v => !v)}>{showConfig ? 'Ayarları Gizle' : '⚙️ SMS Ayarları'}</button>
-          <button style={{ ...(S.btnPrimary as any), width: 'auto' }} onClick={handleSend} disabled={sending || due.filter(d => d.hasPhone).length === 0}>
+          <button style={{ ...(S.btnPrimary as any), width: 'auto' }} onClick={handleSend} disabled={sending || sendableKeys.length === 0}>
             {sending ? 'Gönderiliyor...' : `Seçilenlere Gönder (${selected.size})`}
           </button>
         </div>
@@ -2469,20 +2502,37 @@ function MaintenanceSmsPage({ tenantId }: { tenantId: string }) {
           </div>
           {result.results?.some((r: any) => !r.ok) && (
             <div style={{ fontSize: 13, color: '#dc2626' }}>
-              {result.results.filter((r: any) => !r.ok).map((r: any) => <div key={r.vehicleId}>• {r.plate}: {r.error}</div>)}
+              {result.results.filter((r: any) => !r.ok).map((r: any, i: number) => <div key={r.key || i}>• {r.plate} ({r.maintenanceTypeName}): {r.error}</div>)}
             </div>
           )}
         </div>
       )}
 
       <div style={S.card}>
-        <div style={S.toolbar}>
-          <strong>{due.length}</strong> araç için bakım vadesi geçmiş.
-          {noPhoneCount > 0 && <span style={{ color: '#d97706', marginLeft: 8 }}>({noPhoneCount} müşterinin kayıtlı telefonu yok)</span>}
+        <div style={{ ...S.toolbar, flexWrap: 'wrap', gap: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <label style={{ ...S.label, margin: 0, whiteSpace: 'nowrap' }}>Bakım türü:</label>
+            <select style={{ ...S.input, width: 'auto', minWidth: 160 }} value={filters.maintenanceTypeId} onChange={e => setFilters(f => ({ ...f, maintenanceTypeId: e.target.value }))}>
+              <option value="">Tüm bakımlar</option>
+              {types.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </select>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <label style={{ ...S.label, margin: 0, whiteSpace: 'nowrap' }}>Kapsam:</label>
+            <select style={{ ...S.input, width: 'auto', minWidth: 180 }} value={filters.scope} onChange={e => setFilters(f => ({ ...f, scope: e.target.value as any }))}>
+              <option value="overdue">Sadece vadesi geçenler</option>
+              <option value="soon">Vadesi geçenler + yaklaşanlar</option>
+              <option value="all">Tümü (30 gün / 5000 km içi)</option>
+            </select>
+          </div>
           <button style={{ ...S.btnSecondary, marginLeft: 'auto' }} onClick={toggleAll}>{allSelected ? 'Seçimi Kaldır' : 'Tümünü Seç'}</button>
         </div>
+        <div style={{ fontSize: 13, color: '#64748b', margin: '4px 0 12px' }}>
+          <strong>{due.length}</strong> kayıt listeleniyor{filters.scope !== 'overdue' ? ` (${overdueCount} gecikmiş)` : ''}.
+          {noPhoneCount > 0 && <span style={{ color: '#d97706', marginLeft: 8 }}>({noPhoneCount} müşterinin kayıtlı telefonu yok)</span>}
+        </div>
         {loading ? <div style={S.empty}>Yükleniyor...</div> : due.length === 0 ? (
-          <div style={S.empty}>Vadesi geçmiş bakım bulunamadı. Araçların bakım planlarını "Araçlar" sayfasından tanımlayın.</div>
+          <div style={S.empty}>Seçilen filtrede vadesi gelen bakım bulunamadı. Filtreyi genişletebilir veya araçların bakım planlarını "Araçlar" sayfasından tanımlayabilirsiniz.</div>
         ) : (
           <table style={S.table}>
             <thead><tr>
@@ -2491,18 +2541,23 @@ function MaintenanceSmsPage({ tenantId }: { tenantId: string }) {
               <th style={S.th}>Telefon</th>
               <th style={S.th}>Plaka</th>
               <th style={S.th}>Bakım</th>
-              <th style={S.th}>Gecikme</th>
+              <th style={S.th}>Durum</th>
               <th style={S.th}>Mesaj</th>
             </tr></thead>
             <tbody>
               {due.map(d => (
-                <tr key={d.vehicleId} style={{ opacity: d.hasPhone ? 1 : 0.55 }}>
-                  <td style={S.td}><input type="checkbox" disabled={!d.hasPhone} checked={selected.has(d.vehicleId)} onChange={() => toggle(d.vehicleId)} /></td>
+                <tr key={d.key} style={{ opacity: d.hasPhone ? 1 : 0.55 }}>
+                  <td style={S.td}><input type="checkbox" disabled={!d.hasPhone} checked={selected.has(d.key)} onChange={() => toggle(d.key)} /></td>
                   <td style={S.td}><strong>{d.customerName}</strong></td>
                   <td style={S.td}>{d.phone || <span style={{ color: '#d97706' }}>tanımsız</span>}</td>
                   <td style={S.td}>{d.plate}{d.brand ? ` • ${d.brand} ${d.model || ''}` : ''}</td>
                   <td style={S.td}>{d.maintenanceTypeName}</td>
-                  <td style={S.td}>{d.overdueDays ? `${d.overdueDays} gün` : ''}{d.overdueDays && d.overdueKm ? ' / ' : ''}{d.overdueKm ? `${d.overdueKm.toLocaleString('tr-TR')} km` : ''}</td>
+                  <td style={S.td}>
+                    <span style={{ color: d.status === 'OVERDUE' ? '#dc2626' : d.status === 'DUE_SOON' ? '#d97706' : '#64748b', fontWeight: d.status === 'OVERDUE' ? 600 : 400 }}>
+                      {SMS_STATUS_LABEL[d.status] || d.status}
+                    </span>
+                    <div style={{ fontSize: 12, color: '#64748b' }}>{dueText(d)}</div>
+                  </td>
                   <td style={{ ...S.td, fontSize: 12, color: '#64748b', maxWidth: 320 }}><div style={{ whiteSpace: 'pre-wrap' }}>{d.message}</div></td>
                 </tr>
               ))}

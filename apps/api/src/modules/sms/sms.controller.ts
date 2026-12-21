@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Put, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Put, Post, Query, UseGuards } from '@nestjs/common';
 import { SmsService } from './sms.service';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
@@ -25,16 +25,36 @@ export class SmsController {
     });
   }
 
-  // Bakım vadesi geçmiş (OVERDUE) araç/müşteri listesi + mesaj önizlemesi
-  @Get('maintenance-due')
-  async maintenanceDue(@CurrentUser() user: JwtPayload) {
-    return this.smsService.getMaintenanceDueList(user.tenantId);
+  // Kiracının aktif bakım türleri (filtre kutusu)
+  @Get('maintenance-types')
+  async maintenanceTypes(@CurrentUser() user: JwtPayload) {
+    return this.smsService.listMaintenanceTypes(user.tenantId);
   }
 
-  // Seçili (veya tüm) gecikmiş araçlara SMS gönderir
+  // Vadesi gelen bakım listesi + mesaj önizlemesi.
+  //   ?maintenanceTypeId=  sadece o bakım türü
+  //   ?scope=overdue|soon|all   gecikmiş / +yaklaşan / +yakın dönem
+  @Get('maintenance-due')
+  async maintenanceDue(@CurrentUser() user: JwtPayload, @Query() query: any) {
+    const scopeRaw = typeof query?.scope === 'string' ? query.scope : '';
+    const scope = (['overdue', 'soon', 'all'] as const).includes(scopeRaw as any)
+      ? (scopeRaw as 'overdue' | 'soon' | 'all')
+      : 'overdue';
+    const maintenanceTypeId =
+      typeof query?.maintenanceTypeId === 'string' && query.maintenanceTypeId
+        ? query.maintenanceTypeId
+        : undefined;
+    return this.smsService.getMaintenanceDueList(user.tenantId, { scope, maintenanceTypeId });
+  }
+
+  // Seçili (veya seçim gelmezse tüm gecikmiş) araç/bakım türlerine SMS gönderir.
   @Post('maintenance-due/send')
   async sendMaintenanceDue(@CurrentUser() user: JwtPayload, @Body() body: any) {
-    const vehicleIds = Array.isArray(body?.vehicleIds) ? body.vehicleIds : undefined;
-    return this.smsService.sendMaintenanceDue(user.tenantId, user.sub ?? null, vehicleIds);
+    const items = Array.isArray(body?.items)
+      ? body.items
+          .filter((i: any) => i?.vehicleId && i?.maintenanceTypeId)
+          .map((i: any) => ({ vehicleId: String(i.vehicleId), maintenanceTypeId: String(i.maintenanceTypeId) }))
+      : undefined;
+    return this.smsService.sendMaintenanceDue(user.tenantId, user.sub ?? null, items);
   }
 }
