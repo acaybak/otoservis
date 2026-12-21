@@ -1728,7 +1728,7 @@ function repairServerUrl() {
   let host = '';
   try { host = new URL(current).hostname; } catch { return; }
   if (host !== 'localhost' && host !== '127.0.0.1') return;
-  setMeta('serverUrl', 'https://otoservis-api.onrender.com');
+  setMeta('serverUrl', 'https://otoservis-api-lsuv.onrender.com');
   setMeta('user', null);
   setMeta('accessToken', null);
   setMeta('refreshToken', null);

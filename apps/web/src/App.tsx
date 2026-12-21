@@ -2671,7 +2671,7 @@ function DownloadPage({ onBack }: { onBack: () => void }) {
         </div>
         <div style={{ marginTop: 40, background: '#fafbfc', borderRadius: 16, padding: 28, textAlign: 'left' as const, border: '1px solid #f1f5f9' }}>
           <h3 style={{ color: '#0f172a', fontSize: 16, fontWeight: 700, marginBottom: 16 }}>Kurulum Adımları</h3>
-          {['OtoServis Setup dosyasını indirin', 'Kurulum dosyasını çalıştırın', 'Sunucu adresini girin: https://otoservis-api.onrender.com', 'Lisans anahtarınızı girin', 'Giriş yapın ve kullanmaya başlayın'].map((step, i) => (
+          {['OtoServis Setup dosyasını indirin', 'Kurulum dosyasını çalıştırın', 'Sunucu adresini girin: https://otoservis-api-lsuv.onrender.com', 'Lisans anahtarınızı girin', 'Giriş yapın ve kullanmaya başlayın'].map((step, i) => (
             <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 10 }}>
               <div style={{ width: 28, height: 28, borderRadius: '50%', background: '#2563eb', color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 700, flexShrink: 0 }}>{i + 1}</div>
               <span style={{ color: '#475569', fontSize: 14 }}>{step}</span>

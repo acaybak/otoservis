@@ -540,7 +540,7 @@ function RegisterPage() {
 
     setLoading(true);
     try {
-      const serverUrl = (await bridge?.getConfig())?.serverUrl || 'https://otoservis-api.onrender.com/api/v1';
+      const serverUrl = (await bridge?.getConfig())?.serverUrl || 'https://otoservis-api-lsuv.onrender.com/api/v1';
       const res = await fetch(`${serverUrl.replace('/api/v1', '')}/api/v1/tenants/setup`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
