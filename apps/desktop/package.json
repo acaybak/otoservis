@@ -39,6 +39,7 @@
   "build": {
     "appId": "com.otoservis.desktop",
     "productName": "OtoServis",
+    "electronVersion": "34.5.8",
     "artifactName": "OtoServis-Setup.exe",
     "directories": {
       "output": "release"
